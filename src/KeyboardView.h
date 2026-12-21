@@ -12,7 +12,7 @@
 @property (nonatomic, copy) void (^onDismissRequested)(void);
 @property (nonatomic, copy) void (^onCandidateSelected)(NSUInteger index);
 @property (nonatomic, copy) void (^onCandidatePageRequested)(BOOL forward);
-@property (nonatomic, copy) void (^onKeyEmitted)(void);
+@property (nonatomic, copy) void (^onKeyEmitted)(BOOL mayCommitCandidate);
 
 // Direct 10-finger touch entry point (coordinates in this view's flipped coordinate space)
 - (void)handleTouchId:(uint32_t)contactId phase:(UKTouchPhase)phase viewPoint:(NSPoint)pt;

@@ -288,12 +288,18 @@
         UKAppDelegate *strongSelf = weakSelf;
         if (strongSelf) [strongSelf->_candidateMonitor pageCandidatesForward:forward];
     };
-    _kbView.onKeyEmitted = ^{
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.035 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-                           UKAppDelegate *strongSelf = weakSelf;
-                           if (strongSelf) [strongSelf->_candidateMonitor requestImmediatePoll];
-                       });
+    _kbView.onKeyEmitted = ^(BOOL mayCommitCandidate) {
+        UKAppDelegate *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        if (mayCommitCandidate) {
+            [strongSelf->_candidateMonitor notifyPossibleCommitKey];
+        } else {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.035 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                               UKAppDelegate *s = weakSelf;
+                               if (s) [s->_candidateMonitor requestImmediatePoll];
+                           });
+        }
     };
     [_glassView addSubview:_kbView];
     _kbPanel.contentView = _glassView;

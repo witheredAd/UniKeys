@@ -300,7 +300,7 @@ struct ActiveTouch {
         case UKKeyKind::Escape:
             [inj sendKeyCode:kVK_Escape flags:[self currentModifierFlags:false]];
             [self markHeldModifiersUsedAndClearSticky];
-            if (self.onKeyEmitted) self.onKeyEmitted();
+            if (self.onKeyEmitted) self.onKeyEmitted(YES);
             break;
         case UKKeyKind::Globe:
             [inj switchToNextInputSource];
@@ -324,7 +324,7 @@ struct ActiveTouch {
         if ([self effectiveCmd]) fl |= kCGEventFlagMaskCommand;
         [inj sendKeyCode:def.flickKeyCode flags:fl];
         [self markHeldModifiersUsedAndClearSticky];
-        if (self.onKeyEmitted) self.onKeyEmitted();
+        if (self.onKeyEmitted) self.onKeyEmitted(YES);
         return;
     }
 
@@ -348,7 +348,11 @@ struct ActiveTouch {
             if ([self effectiveCmd]) fl |= kCGEventFlagMaskCommand;
             [inj sendKeyCode:def.keyCode flags:fl];
             [self markHeldModifiersUsedAndClearSticky];
-            if (self.onKeyEmitted) self.onKeyEmitted();
+            BOOL mayCommit = (def.kind == UKKeyKind::Space ||
+                              def.kind == UKKeyKind::Return ||
+                              def.kind == UKKeyKind::Tab ||
+                              (def.kind == UKKeyKind::Regular && !def.isLetter));
+            if (self.onKeyEmitted) self.onKeyEmitted(mayCommit);
             break;
         }
         case UKKeyKind::Globe:
@@ -362,7 +366,7 @@ struct ActiveTouch {
         case UKKeyKind::Escape:
             [inj sendKeyCode:kVK_Escape flags:[self currentModifierFlags:false]];
             [self markHeldModifiersUsedAndClearSticky];
-            if (self.onKeyEmitted) self.onKeyEmitted();
+            if (self.onKeyEmitted) self.onKeyEmitted(YES);
             break;
         default:
             break;
@@ -386,7 +390,7 @@ struct ActiveTouch {
                 if (now - _backspaceLastRepeatTime >= interval) {
                     _backspaceLastRepeatTime = now;
                     [[UKKeyInjector shared] sendKeyCode:kVK_Delete flags:[self currentModifierFlags:false]];
-                    if (self.onKeyEmitted) self.onKeyEmitted();
+                    if (self.onKeyEmitted) self.onKeyEmitted(YES);
                 }
             }
         }
@@ -520,7 +524,7 @@ struct ActiveTouch {
                     // Instant delete on press + arm auto-repeat
                     [[UKKeyInjector shared] sendKeyCode:kVK_Delete flags:[self currentModifierFlags:false]];
                     [self markHeldModifiersUsedAndClearSticky];
-                    if (self.onKeyEmitted) self.onKeyEmitted();
+                    if (self.onKeyEmitted) self.onKeyEmitted(YES);
                     _backspaceHeld = true;
                     _backspaceTouchId = contactId;
                     _backspaceStartTime = now;

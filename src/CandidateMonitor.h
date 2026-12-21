@@ -14,6 +14,8 @@
 - (void)setActive:(BOOL)active;
 // Trigger a fast poll right after typing or paging.
 - (void)requestImmediatePoll;
+// Notify that a potentially committing key (Space, Return, Escape, Backspace, or digit) was pressed.
+- (void)notifyPossibleCommitKey;
 // Commit candidate at 0-based index (AXPress first, then 1..9 key fallback).
 - (void)selectCandidateAtIndex:(NSUInteger)index;
 // Turn candidate page forward (=) or backward (-).
