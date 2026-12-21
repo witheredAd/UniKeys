@@ -86,7 +86,7 @@ make ARCHS="arm64 x86_64"
 
 On first launch, grant UniKeys permissions in **System Settings → Privacy & Security** (also accessible from the UniKeys menu bar icon `⌨`):
 
-1. **Accessibility** *(Required)* — Needed for `CGEventPost` key injection, `CGEventTap` touch-mouse de-duplication, automatic show/hide on text field focus, and live IME candidate bar capture. *(Note: rebuilding from source changes the ad-hoc signature CDHash, so toggle Accessibility off and back on once for UniKeys after installing a fresh local build.)*
+1. **Accessibility** *(Required)* — Needed for `CGEventPost` key injection, `CGEventTap` touch-mouse de-duplication, automatic show/hide on text field focus, and live IME candidate bar capture. *(Note: rebuilding from source changes the ad-hoc signature CDHash, so after replacing `UniKeys.app` with a fresh local build, remove the old entry with `-` and re-add `UniKeys.app` with `+` — or run `tccutil reset Accessibility org.unixnu.unikeys` — rather than only toggling the switch.)*
 2. **Input Monitoring** *(Recommended for touchscreens)* — Enables the direct 10-finger `IOHIDManager` TouchScreen engine. Without it, UniKeys gracefully falls back to single-point mouse/tap input.
 
 ---
