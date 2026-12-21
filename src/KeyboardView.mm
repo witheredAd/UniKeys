@@ -14,6 +14,15 @@ enum class TouchTargetType : uint8_t {
     Key,
     ToolbarButton,
     ToolbarGrab,
+    CandidateItem,
+    CandidatePagePrev,
+    CandidatePageNext,
+};
+
+struct UKCandidateButton {
+    NSUInteger index = 0;
+    NSString *text = nil;
+    NSRect frame = NSZeroRect;
 };
 
 struct ActiveTouch {
@@ -38,6 +47,9 @@ struct ActiveTouch {
     std::vector<std::vector<UKKeyDef>> _rowDefs;
     std::vector<UKLayoutKey> _keys;
     std::vector<UKToolbarItem> _toolbarItems;
+    std::vector<UKCandidateButton> _candidateButtons;
+    NSRect _candPrevFrame;
+    NSRect _candNextFrame;
     NSRect _toolbarRect;
     NSRect _keysRect;
 
@@ -76,6 +88,8 @@ struct ActiveTouch {
         _rowDefs = UKBuildIPadPro5RowLayout();
         _inputSourceLabel = [[UKKeyInjector shared] currentInputSourceShortName] ?: @"ABC";
         _globeActsAsFnKey = YES;
+        _candidates = @[];
+        _selectedCandidateIndex = -1;
         self.wantsLayer = YES;
         [self rebuildLayout];
         [self startTickTimer];
@@ -102,6 +116,18 @@ struct ActiveTouch {
     [self setNeedsDisplay:YES];
 }
 
+- (void)setCandidates:(NSArray<NSString *> *)candidates {
+    _candidates = candidates ? [candidates copy] : @[];
+    [self rebuildCandidateLayout];
+    [self setNeedsDisplay:YES];
+}
+
+- (void)setSelectedCandidateIndex:(NSInteger)selectedCandidateIndex {
+    if (_selectedCandidateIndex == selectedCandidateIndex) return;
+    _selectedCandidateIndex = selectedCandidateIndex;
+    [self setNeedsDisplay:YES];
+}
+
 - (void)setFrameSize:(NSSize)newSize {
     [super setFrameSize:newSize];
     [self rebuildLayout];
@@ -115,6 +141,55 @@ struct ActiveTouch {
     _keysRect = NSMakeRect(0, toolbarH, b.size.width, std::max<CGFloat>(100.0, b.size.height - toolbarH));
     _toolbarItems = UKComputeToolbarItems(_toolbarRect, _inputSourceLabel);
     _keys = UKComputeKeyFrames(_rowDefs, _keysRect);
+    [self rebuildCandidateLayout];
+}
+
+- (void)rebuildCandidateLayout {
+    _candidateButtons.clear();
+    _candPrevFrame = NSZeroRect;
+    _candNextFrame = NSZeroRect;
+    if (_candidates.count == 0) return;
+
+    CGFloat rightMinX = _toolbarRect.origin.x + _toolbarRect.size.width - 14.0;
+    for (const auto &it : _toolbarItems) {
+        if (it.isRightAligned) {
+            rightMinX = std::min<CGFloat>(rightMinX, it.frame.origin.x);
+        }
+    }
+
+    const CGFloat btnH = 30.0;
+    const CGFloat y = _toolbarRect.origin.y + std::floor((_toolbarRect.size.height - btnH) * 0.5);
+    const CGFloat gap = 6.0;
+    const CGFloat pageW = 30.0;
+
+    _candNextFrame = NSMakeRect(rightMinX - gap - pageW, y, pageW, btnH);
+    _candPrevFrame = NSMakeRect(_candNextFrame.origin.x - gap - pageW, y, pageW, btnH);
+    const CGFloat maxCandX = _candPrevFrame.origin.x - 10.0;
+
+    NSDictionary *textAttrs = @{
+        NSFontAttributeName: [NSFont systemFontOfSize:14.5 weight:NSFontWeightMedium],
+    };
+    CGFloat lx = _toolbarRect.origin.x + 14.0;
+    for (NSUInteger i = 0; i < _candidates.count; ++i) {
+        NSString *word = _candidates[i];
+        NSSize sz = [word sizeWithAttributes:textAttrs];
+        CGFloat w = std::ceil(sz.width) + 34.0; // index label + touch padding
+        w = std::max<CGFloat>(54.0, std::min<CGFloat>(w, 176.0));
+        if (lx + w > maxCandX) {
+            CGFloat rem = maxCandX - lx;
+            if (i == 0 && rem >= 48.0) {
+                w = rem;
+            } else {
+                break;
+            }
+        }
+        UKCandidateButton cb;
+        cb.index = i;
+        cb.text = word;
+        cb.frame = NSMakeRect(lx, y, w, btnH);
+        _candidateButtons.push_back(cb);
+        lx += w + gap;
+    }
 }
 
 - (void)startTickTimer {
@@ -225,6 +300,7 @@ struct ActiveTouch {
         case UKKeyKind::Escape:
             [inj sendKeyCode:kVK_Escape flags:[self currentModifierFlags:false]];
             [self markHeldModifiersUsedAndClearSticky];
+            if (self.onKeyEmitted) self.onKeyEmitted();
             break;
         case UKKeyKind::Globe:
             [inj switchToNextInputSource];
@@ -248,6 +324,7 @@ struct ActiveTouch {
         if ([self effectiveCmd]) fl |= kCGEventFlagMaskCommand;
         [inj sendKeyCode:def.flickKeyCode flags:fl];
         [self markHeldModifiersUsedAndClearSticky];
+        if (self.onKeyEmitted) self.onKeyEmitted();
         return;
     }
 
@@ -271,6 +348,7 @@ struct ActiveTouch {
             if ([self effectiveCmd]) fl |= kCGEventFlagMaskCommand;
             [inj sendKeyCode:def.keyCode flags:fl];
             [self markHeldModifiersUsedAndClearSticky];
+            if (self.onKeyEmitted) self.onKeyEmitted();
             break;
         }
         case UKKeyKind::Globe:
@@ -284,6 +362,7 @@ struct ActiveTouch {
         case UKKeyKind::Escape:
             [inj sendKeyCode:kVK_Escape flags:[self currentModifierFlags:false]];
             [self markHeldModifiersUsedAndClearSticky];
+            if (self.onKeyEmitted) self.onKeyEmitted();
             break;
         default:
             break;
@@ -307,6 +386,7 @@ struct ActiveTouch {
                 if (now - _backspaceLastRepeatTime >= interval) {
                     _backspaceLastRepeatTime = now;
                     [[UKKeyInjector shared] sendKeyCode:kVK_Delete flags:[self currentModifierFlags:false]];
+                    if (self.onKeyEmitted) self.onKeyEmitted();
                 }
             }
         }
@@ -349,8 +429,21 @@ struct ActiveTouch {
     return best;
 }
 
-- (int)hitTestToolbar:(NSPoint)pt {
+- (BOOL)showingCandidateBar {
+    return (!_trackpadMode && _candidateButtons.size() > 0);
+}
+
+- (int)hitTestCandidate:(NSPoint)pt {
+    for (int i = 0; i < (int)_candidateButtons.size(); ++i) {
+        NSRect r = NSInsetRect(_candidateButtons[(size_t)i].frame, -2.5, -4.0);
+        if (NSPointInRect(pt, r)) return i;
+    }
+    return -1;
+}
+
+- (int)hitTestToolbar:(NSPoint)pt onlyRightAligned:(BOOL)onlyRight {
     for (int i = 0; i < (int)_toolbarItems.size(); ++i) {
+        if (onlyRight && !_toolbarItems[(size_t)i].isRightAligned) continue;
         NSRect r = NSInsetRect(_toolbarItems[(size_t)i].frame, -3.0, -4.0);
         if (NSPointInRect(pt, r)) return i;
     }
@@ -386,13 +479,34 @@ struct ActiveTouch {
         t.startTime = now;
 
         if (NSPointInRect(pt, _toolbarRect)) {
-            int tb = [self hitTestToolbar:pt];
-            if (tb >= 0) {
-                t.targetType = TouchTargetType::ToolbarButton;
-                t.targetIndex = tb;
-                t.kind = _toolbarItems[(size_t)tb].kind;
+            if ([self showingCandidateBar]) {
+                int ci = [self hitTestCandidate:pt];
+                if (ci >= 0) {
+                    t.targetType = TouchTargetType::CandidateItem;
+                    t.targetIndex = ci;
+                } else if (NSPointInRect(pt, NSInsetRect(_candPrevFrame, -3.0, -4.0))) {
+                    t.targetType = TouchTargetType::CandidatePagePrev;
+                } else if (NSPointInRect(pt, NSInsetRect(_candNextFrame, -3.0, -4.0))) {
+                    t.targetType = TouchTargetType::CandidatePageNext;
+                } else {
+                    int tb = [self hitTestToolbar:pt onlyRightAligned:YES];
+                    if (tb >= 0) {
+                        t.targetType = TouchTargetType::ToolbarButton;
+                        t.targetIndex = tb;
+                        t.kind = _toolbarItems[(size_t)tb].kind;
+                    } else {
+                        t.targetType = TouchTargetType::ToolbarGrab;
+                    }
+                }
             } else {
-                t.targetType = TouchTargetType::ToolbarGrab;
+                int tb = [self hitTestToolbar:pt onlyRightAligned:NO];
+                if (tb >= 0) {
+                    t.targetType = TouchTargetType::ToolbarButton;
+                    t.targetIndex = tb;
+                    t.kind = _toolbarItems[(size_t)tb].kind;
+                } else {
+                    t.targetType = TouchTargetType::ToolbarGrab;
+                }
             }
         } else {
             int ki = [self hitTestKey:pt];
@@ -406,6 +520,7 @@ struct ActiveTouch {
                     // Instant delete on press + arm auto-repeat
                     [[UKKeyInjector shared] sendKeyCode:kVK_Delete flags:[self currentModifierFlags:false]];
                     [self markHeldModifiersUsedAndClearSticky];
+                    if (self.onKeyEmitted) self.onKeyEmitted();
                     _backspaceHeld = true;
                     _backspaceTouchId = contactId;
                     _backspaceStartTime = now;
@@ -516,7 +631,22 @@ struct ActiveTouch {
             [[UKKeyInjector shared] sendFunctionKeyDown:NO];
         }
 
-        if (finished.targetType == TouchTargetType::ToolbarButton &&
+        if (finished.targetType == TouchTargetType::CandidateItem &&
+            finished.targetIndex >= 0 && finished.targetIndex < (int)_candidateButtons.size()) {
+            const UKCandidateButton &cb = _candidateButtons[(size_t)finished.targetIndex];
+            NSRect r = NSInsetRect(cb.frame, -10.0, -10.0);
+            if (NSPointInRect(pt, r) && self.onCandidateSelected) {
+                self.onCandidateSelected(cb.index);
+            }
+        } else if (finished.targetType == TouchTargetType::CandidatePagePrev) {
+            if (NSPointInRect(pt, NSInsetRect(_candPrevFrame, -10.0, -10.0)) && self.onCandidatePageRequested) {
+                self.onCandidatePageRequested(NO);
+            }
+        } else if (finished.targetType == TouchTargetType::CandidatePageNext) {
+            if (NSPointInRect(pt, NSInsetRect(_candNextFrame, -10.0, -10.0)) && self.onCandidatePageRequested) {
+                self.onCandidatePageRequested(YES);
+            }
+        } else if (finished.targetType == TouchTargetType::ToolbarButton &&
             finished.targetIndex >= 0 && finished.targetIndex < (int)_toolbarItems.size()) {
             NSRect r = NSInsetRect(_toolbarItems[(size_t)finished.targetIndex].frame, -10.0, -10.0);
             if (NSPointInRect(pt, r)) {
@@ -669,7 +799,9 @@ struct ActiveTouch {
 }
 
 - (void)drawToolbarDark:(BOOL)dark accent:(NSColor *)accentBlue {
-    // Center grab handle + status badge
+    const BOOL showCandidates = [self showingCandidateBar];
+
+    // Center grab handle + status badge (hidden when IME candidates occupy the toolbar)
     CGFloat midX = self.bounds.size.width * 0.5;
     if (_trackpadMode) {
         NSRect pill = NSMakeRect(midX - 110, 8, 220, 28);
@@ -684,7 +816,7 @@ struct ActiveTouch {
         NSSize sz = [msg sizeWithAttributes:attrs];
         [msg drawAtPoint:NSMakePoint(midX - sz.width * 0.5, pill.origin.y + (pill.size.height - sz.height) * 0.5)
           withAttributes:attrs];
-    } else {
+    } else if (!showCandidates) {
         // iPadOS-style subtle pill grabber
         NSRect grab = NSMakeRect(midX - 24, 5, 48, 4.5);
         NSBezierPath *gp = [NSBezierPath bezierPathWithRoundedRect:grab xRadius:2.25 yRadius:2.25];
@@ -708,9 +840,109 @@ struct ActiveTouch {
         }
     }
 
-    // Toolbar buttons
+    if (showCandidates) {
+        // Draw touch-friendly IME candidate pills
+        NSMutableParagraphStyle *truncStyle = [[NSMutableParagraphStyle alloc] init];
+        truncStyle.lineBreakMode = NSLineBreakByTruncatingTail;
+
+        for (int i = 0; i < (int)_candidateButtons.size(); ++i) {
+            const UKCandidateButton &cb = _candidateButtons[(size_t)i];
+            bool pressed = false;
+            for (const auto &kv : _touches) {
+                if (kv.second.targetType == TouchTargetType::CandidateItem && kv.second.targetIndex == i) {
+                    pressed = true;
+                    break;
+                }
+            }
+            bool selected = ((NSInteger)cb.index == _selectedCandidateIndex);
+
+            NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect:cb.frame xRadius:8.5 yRadius:8.5];
+            NSColor *bg = nil;
+            if (pressed) {
+                bg = accentBlue;
+            } else if (selected) {
+                bg = dark ? [NSColor colorWithSRGBRed:0.15 green:0.42 blue:0.80 alpha:0.62]
+                          : [NSColor colorWithSRGBRed:0.84 green:0.92 blue:1.00 alpha:0.98];
+            } else {
+                bg = dark ? [NSColor colorWithWhite:1.0 alpha:0.12]
+                          : [NSColor colorWithWhite:0.0 alpha:0.06];
+            }
+            [bg setFill];
+            [bp fill];
+
+            if (selected && !pressed) {
+                [(dark ? [accentBlue colorWithAlphaComponent:0.55]
+                       : [accentBlue colorWithAlphaComponent:0.35]) setStroke];
+                bp.lineWidth = 1.0;
+                [bp stroke];
+            }
+
+            NSColor *idxColor = pressed ? [NSColor colorWithWhite:1.0 alpha:0.85]
+                              : (selected && !dark ? [accentBlue colorWithAlphaComponent:0.85]
+                                 : (dark ? [NSColor colorWithWhite:0.75 alpha:0.80]
+                                         : [NSColor colorWithWhite:0.42 alpha:0.85]));
+            NSDictionary *idxAttrs = @{
+                NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:10.5 weight:NSFontWeightMedium],
+                NSForegroundColorAttributeName: idxColor,
+            };
+            NSString *idxStr = [NSString stringWithFormat:@"%lu", (unsigned long)(cb.index + 1)];
+            NSSize idxSz = [idxStr sizeWithAttributes:idxAttrs];
+            CGFloat idxX = cb.frame.origin.x + 8.0;
+            CGFloat idxY = cb.frame.origin.y + (cb.frame.size.height - idxSz.height) * 0.5 + 0.5;
+            [idxStr drawAtPoint:NSMakePoint(idxX, idxY) withAttributes:idxAttrs];
+
+            NSColor *fg = pressed ? [NSColor whiteColor]
+                        : (selected && !dark ? accentBlue
+                           : (dark ? [NSColor colorWithWhite:0.97 alpha:0.98]
+                                   : [NSColor colorWithWhite:0.10 alpha:0.98]));
+            NSDictionary *wordAttrs = @{
+                NSFontAttributeName: [NSFont systemFontOfSize:14.5 weight:(selected ? NSFontWeightSemibold : NSFontWeightMedium)],
+                NSForegroundColorAttributeName: fg,
+                NSParagraphStyleAttributeName: truncStyle,
+            };
+            CGFloat wordX = idxX + idxSz.width + 5.0;
+            CGFloat availW = std::max<CGFloat>(16.0, NSMaxX(cb.frame) - wordX - 8.0);
+            NSSize wordSz = [cb.text sizeWithAttributes:wordAttrs];
+            CGFloat wordY = cb.frame.origin.y + (cb.frame.size.height - wordSz.height) * 0.5;
+            [cb.text drawInRect:NSMakeRect(wordX, wordY, availW, wordSz.height + 2.0)
+                 withAttributes:wordAttrs];
+        }
+
+        // Draw ‹ / › page buttons
+        auto drawPageBtn = ^(NSRect frame, NSString *glyph, TouchTargetType tt) {
+            bool pressed = false;
+            for (const auto &kv : _touches) {
+                if (kv.second.targetType == tt) {
+                    pressed = true;
+                    break;
+                }
+            }
+            NSBezierPath *bp = [NSBezierPath bezierPathWithRoundedRect:frame xRadius:8 yRadius:8];
+            NSColor *bg = pressed ? accentBlue
+                        : (dark ? [NSColor colorWithWhite:1.0 alpha:0.11]
+                                : [NSColor colorWithWhite:0.0 alpha:0.06]);
+            [bg setFill];
+            [bp fill];
+            NSColor *fg = pressed ? [NSColor whiteColor]
+                        : (dark ? [NSColor colorWithWhite:0.95 alpha:0.95]
+                                : [NSColor colorWithWhite:0.15 alpha:0.95]);
+            NSDictionary *attrs = @{
+                NSFontAttributeName: [NSFont systemFontOfSize:16.0 weight:NSFontWeightSemibold],
+                NSForegroundColorAttributeName: fg,
+            };
+            NSSize sz = [glyph sizeWithAttributes:attrs];
+            [glyph drawAtPoint:NSMakePoint(frame.origin.x + (frame.size.width - sz.width) * 0.5,
+                                           frame.origin.y + (frame.size.height - sz.height) * 0.5 - 1.0)
+                withAttributes:attrs];
+        };
+        drawPageBtn(_candPrevFrame, @"‹", TouchTargetType::CandidatePagePrev);
+        drawPageBtn(_candNextFrame, @"›", TouchTargetType::CandidatePageNext);
+    }
+
+    // Toolbar buttons (when candidates are visible, only draw right-aligned language & dismiss pills)
     for (int i = 0; i < (int)_toolbarItems.size(); ++i) {
         const UKToolbarItem &it = _toolbarItems[(size_t)i];
+        if (showCandidates && !it.isRightAligned) continue;
         bool pressed = false;
         for (const auto &kv : _touches) {
             if (kv.second.targetType == TouchTargetType::ToolbarButton && kv.second.targetIndex == i) {

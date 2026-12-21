@@ -16,8 +16,8 @@ BUILD_DIR := build
 APP := $(BUILD_DIR)/UniKeys.app
 BIN := $(APP)/Contents/MacOS/UniKeys
 
-SRCS := src/KeyLayout.mm src/KeyInjector.mm src/TouchHidEngine.mm src/FocusMonitor.mm src/KeyboardView.mm src/main.mm
-HDRS := src/KeyLayout.h src/KeyInjector.h src/TouchHidEngine.h src/FocusMonitor.h src/KeyboardView.h
+SRCS := src/KeyLayout.mm src/KeyInjector.mm src/TouchHidEngine.mm src/FocusMonitor.mm src/CandidateMonitor.mm src/KeyboardView.mm src/main.mm
+HDRS := src/KeyLayout.h src/KeyInjector.h src/TouchHidEngine.h src/FocusMonitor.h src/CandidateMonitor.h src/KeyboardView.h
 OBJS := $(patsubst src/%.mm,$(BUILD_DIR)/%.o,$(SRCS))
 
 .PHONY: all run install clean

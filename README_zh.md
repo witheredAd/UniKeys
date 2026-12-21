@@ -20,6 +20,10 @@
 
 苹果从未发布过触控屏 macOS 平板。**[UniXNU](https://github.com/UniXNU)** 将原生 macOS 带到了 ARM 平板上，而 **UniKeys** 补齐了脱离磁吸键盘后的核心交互——一个 100% 纯用户态、原生 AppKit / CoreGraphics 编写的 iPadOS 风格 macOS 屏幕键盘。
 
+### 输入法候选栏（深色模式）
+
+![UniKeys 输入法候选栏](assets/unikeys-candidates-dark.png)
+
 ### 深色模式（Dark Mode）
 
 ![UniKeys 深色模式](assets/unikeys-dark.png)
@@ -35,7 +39,8 @@
 - **100% 纯用户态应用** — 不依赖任何内核扩展或私有 entitlement，无需关闭 SIP，支持 macOS 14+（包括 UniXNU ARM64 平板以及任意外接 USB-C 触控屏的 Mac）。
 - **10 指原生多点触控引擎** — 通过 `IOHIDManager` 直接读取触控屏原始多点上报（同时支持标准 HID Digitizer 触控屏与 UniXNU 紧凑 10 指 Report ID 3 快速路径），配合严格配对的 `CGEventTap` 鼠标事件抑制，实现真多指快速打字、组合键按住触发且不打断中文输入法组字。
 - **iPad Pro 5 行布局 + 下滑符号手势** — 完整数字行、独立方向键、顶部快捷工具栏（`Esc` / 撤销 / 重做 / 剪切 / 复制 / 粘贴 / 全选），支持向下轻滑按键快速输入右上角次级符号。
-- **原生输入法与系统快捷键全兼容** — 完整模拟物理键盘 `FlagsChanged → KeyDown → KeyUp → FlagsChanged` 时序与字符映射，原生支持 macOS 简体/繁体拼音（含中文全角标点）、日文/韩文输入法，以及 `Control + 左右` 桌面空间切换等系统级热键。
+- **实时输入法候选词栏** — 纯用户态通过 macOS 辅助功能（`AXUIElement`）实时捕获系统拼音/双拼/五笔/日韩及第三方 IMK 输入法（如鼠须管等）候选词，在键盘顶部自动切换为大尺寸触控候选栏并支持点选上屏与 `‹` / `›` 翻页。
+- **真物理 `Fn` 键、原生输入法与系统快捷键全兼容** — 完整模拟物理键盘 `FlagsChanged → KeyDown → KeyUp → FlagsChanged` 时序；左下角 `🌐 fn` 键发送真物理 `Fn`（`kVK_Function` + `kCGEventFlagMaskSecondaryFn`），兼容绑定 `Fn` 键的第三方应用（如语音输入/启动器），右上角 `🌐` 按钮独立切换输入法；完整支持中文全角标点与 `Control + 左右` 桌面空间切换。
 - **智能自动弹出与收起** — 通过 macOS 辅助功能（`AXObserver`）感知输入框焦点（兼容原生输入框、Safari/Chrome/Electron 网页编辑器、终端），点击空白处自动收起，并支持检测到外置/磁吸物理键盘时自动隐藏。
 - **不抢焦点的毛玻璃浮窗** — 基于 Non-activating `NSPanel`，点击键盘永不夺走当前 App 焦点；自动适配系统浅色/深色外观；收起后可化为右下角可拖拽小胶囊随时呼出。
 
@@ -87,6 +92,7 @@ make ARCHS="arm64 x86_64"
 | `src/KeyInjector.h/.mm` | 串行硬件级 `CGEvent` 注入、修饰键掩码补全、输入法切换与状态监听 |
 | `src/TouchHidEngine.h/.mm` | 双路径 `IOHIDManager` 10 指触控引擎（通用 HID Digitizer + UniXNU Report ID 3 快速路径）与配对 `CGEventTap` 抑制 |
 | `src/FocusMonitor.h/.mm` | `AXObserver` 焦点监听与外置 USB/蓝牙/UniXNU 磁吸物理键盘检测 |
+| `src/CandidateMonitor.h/.mm` | 纯用户态辅助功能（`AXUIElement`）输入法候选词捕获、直接 `AXPress` 选词（含数字键回退）与翻页 |
 | `src/main.mm` | Non-activating HUD 毛玻璃浮窗、滑入/滑出动画、可拖拽悬浮呼出胶囊与菜单栏管理 |
 
 ---

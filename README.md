@@ -20,6 +20,10 @@
 
 Apple has never shipped a touchscreen macOS tablet — **[UniXNU](https://github.com/UniXNU)** brings real macOS onto ARM tablets, and **UniKeys** fills the missing piece: a 100% user-space, native AppKit/CoreGraphics touch keyboard built to feel like iPadOS on macOS.
 
+### Dark Mode (IME Candidate Bar)
+
+![UniKeys IME Candidate Bar](assets/unikeys-candidates-dark.png)
+
 ### Dark Mode
 
 ![UniKeys Dark Mode](assets/unikeys-dark.png)
@@ -35,7 +39,8 @@ Apple has never shipped a touchscreen macOS tablet — **[UniXNU](https://github
 - **100% Pure User-Space macOS App** — Zero kernel extensions, zero private entitlements, no SIP changes required. Runs on macOS 14+ (Apple Silicon / UniXNU ARM64 tablets and any Mac with a USB-C touchscreen).
 - **10-Finger Multi-Touch HID Engine** — Reads raw `IOHIDManager` TouchScreen input directly (supports both standard HID Digitizer touchscreens and UniXNU's compact 10-finger Report ID 3 fast path) with paired `CGEventTap` mouse suppression so simultaneous multi-finger typing and chorded modifiers (`Shift`/`Cmd`/`Ctrl`/`Opt` + key) work reliably without breaking active IME composition.
 - **iPad Pro 5-Row Layout + Downward Flick Symbols** — Full number row, arrow cluster, top shortcut bar (`Esc`, `Undo`, `Redo`, `Cut`, `Copy`, `Paste`, `Select All`), and iPadOS-style downward flick on keys to type secondary symbols quickly.
-- **Full macOS IME & System Shortcut Parity** — Hardware-faithful `FlagsChanged → KeyDown → KeyUp → FlagsChanged` event injection with `SkyLight` character translation, supporting macOS Simplified/Traditional Chinese Pinyin (SCIM/TCIM), Japanese, Korean, full-width punctuation, and `Control + Left/Right` Spaces switching.
+- **Live IME Candidate Bar** — Captures active macOS Input Method candidates (`SCIM`, `TCIM`, `Kotoeri`, third-party IMK IMEs like Squirrel/Rime) via pure user-space Accessibility (`AXUIElement`) and renders large touch-friendly candidate pills with `‹` / `›` paging right on the keyboard's top bar.
+- **Full macOS IME, Real `Fn` Key & System Shortcut Parity** — Hardware-faithful `FlagsChanged → KeyDown → KeyUp → FlagsChanged` event injection, real physical `Fn` (`kVK_Function` + `kCGEventFlagMaskSecondaryFn`) key on the bottom-left `🌐 fn` key (compatible with Fn-bound dictation/launcher apps; input-source switching remains on the top-right `🌐` pill), plus `Control + Left/Right` Spaces switching.
 - **Smart Auto-Show / Auto-Hide** — Watches macOS Accessibility (`AXObserver`) focus changes to pop up automatically when tapping editable text fields (including Safari/Chrome/Electron `contenteditable` and Terminal) and dismiss cleanly when tapping outside or attaching a physical/magnetic keyboard.
 - **Non-Activating HUD Glass UI** — Floating `NSPanel` never steals window focus from the active app; adapts automatically to macOS Light and Dark Mode; collapses into a subtle draggable trigger pill.
 
@@ -95,6 +100,7 @@ On first launch, grant UniKeys permissions in **System Settings → Privacy & Se
 | `src/KeyInjector.h/.mm` | Serialized `CGEvent` hardware-faithful key & modifier injection, `SkyLight` character translation, and `TISSelectInputSource` cycling |
 | `src/TouchHidEngine.h/.mm` | Dual-path `IOHIDManager` 10-finger TouchScreen engine (generic HID Digitizer + UniXNU fast Report ID 3) and paired `CGEventTap` mouse suppressor |
 | `src/FocusMonitor.h/.mm` | `AXObserver` editable-control focus detector + external USB/Bluetooth/UniXNU magnetic keyboard detection |
+| `src/CandidateMonitor.h/.mm` | Pure user-space Accessibility (`AXUIElement`) IME candidate capture, direct `kAXPressAction` commit + digit fallback, and paging |
 | `src/main.mm` | Non-activating HUD `NSPanel`, smooth slide animations, draggable trigger pill, and menu bar controls |
 
 ---

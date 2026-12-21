@@ -5,6 +5,7 @@
 #import "KeyInjector.h"
 #import "TouchHidEngine.h"
 #import "FocusMonitor.h"
+#import "CandidateMonitor.h"
 #import "KeyboardView.h"
 
 // Non-activating floating panel so touching the keyboard never steals focus from the active app.
@@ -83,6 +84,7 @@
 @property (nonatomic, copy) NSString *forcedAppearance;
 @property (nonatomic, copy) NSString *snapshotPath;
 @property (nonatomic, copy) NSString *snapshotInputLabel;
+@property (nonatomic, copy) NSString *snapshotCandidates;
 @end
 
 @implementation UKAppDelegate {
@@ -95,12 +97,14 @@
 
     UKTouchHidEngine *_touchEngine;
     UKFocusMonitor *_focusMonitor;
+    UKCandidateMonitor *_candidateMonitor;
 
     NSStatusItem *_statusItem;
     NSMenuItem *_toggleItem;
     NSMenuItem *_autoPopupItem;
     NSMenuItem *_hideWithHardwareKbdItem;
     NSMenuItem *_globeAsFnItem;
+    NSMenuItem *_candidateBarItem;
     NSMenuItem *_showPillItem;
     NSMenuItem *_statusInfoItem;
 
@@ -202,6 +206,10 @@
     if (self.snapshotInputLabel.length > 0) {
         view.inputSourceLabel = self.snapshotInputLabel;
     }
+    if (self.snapshotCandidates.length > 0) {
+        view.candidates = [self.snapshotCandidates componentsSeparatedByString:@","];
+        view.selectedCandidateIndex = 0;
+    }
 
     [NSGraphicsContext saveGraphicsState];
     [card addClip];
@@ -228,6 +236,7 @@
     (void)notification;
     [_touchEngine stop];
     [_focusMonitor stop];
+    [_candidateMonitor stop];
 }
 
 - (void)screenParamsChanged:(NSNotification *)note {
@@ -270,6 +279,21 @@
     __weak __typeof__(self) weakSelf = self;
     _kbView.onDismissRequested = ^{
         [weakSelf userDismissedKeyboard];
+    };
+    _kbView.onCandidateSelected = ^(NSUInteger idx) {
+        UKAppDelegate *strongSelf = weakSelf;
+        if (strongSelf) [strongSelf->_candidateMonitor selectCandidateAtIndex:idx];
+    };
+    _kbView.onCandidatePageRequested = ^(BOOL forward) {
+        UKAppDelegate *strongSelf = weakSelf;
+        if (strongSelf) [strongSelf->_candidateMonitor pageCandidatesForward:forward];
+    };
+    _kbView.onKeyEmitted = ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.035 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+                           UKAppDelegate *strongSelf = weakSelf;
+                           if (strongSelf) [strongSelf->_candidateMonitor requestImmediatePoll];
+                       });
     };
     [_glassView addSubview:_kbView];
     _kbPanel.contentView = _glassView;
@@ -349,6 +373,13 @@
     _globeAsFnItem.state = NSControlStateValueOn;
     [menu addItem:_globeAsFnItem];
 
+    _candidateBarItem = [[NSMenuItem alloc] initWithTitle:@"Show IME Candidate Bar"
+                                                   action:@selector(toggleCandidateBar:)
+                                            keyEquivalent:@""];
+    _candidateBarItem.target = self;
+    _candidateBarItem.state = NSControlStateValueOn;
+    [menu addItem:_candidateBarItem];
+
     [menu addItem:[NSMenuItem separatorItem]];
 
     _statusInfoItem = [[NSMenuItem alloc] initWithTitle:@"Status: Initializing..." action:nil keyEquivalent:@""];
@@ -420,6 +451,16 @@
     };
     [_focusMonitor start];
 
+    _candidateMonitor = [[UKCandidateMonitor alloc] init];
+    _candidateMonitor.enabled = YES;
+    _candidateMonitor.onCandidatesChanged = ^(NSArray<NSString *> *candidates, NSInteger selectedIndex) {
+        UKAppDelegate *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf->_kbView.candidates = candidates;
+        strongSelf->_kbView.selectedCandidateIndex = selectedIndex;
+    };
+    [_candidateMonitor start];
+
     [self updateStatusMenuText];
     [NSTimer scheduledTimerWithTimeInterval:3.0 repeats:YES block:^(__unused NSTimer *t) {
         [weakSelf updateStatusMenuText];
@@ -441,6 +482,7 @@
     if (_keyboardVisible) return;
     _keyboardVisible = YES;
     _toggleItem.title = @"Hide Keyboard";
+    [_candidateMonitor setActive:YES];
     [_pillPanel orderOut:nil];
 
     NSRect target = [self targetKeyboardFrame];
@@ -468,6 +510,7 @@
     if (!_keyboardVisible) return;
     _keyboardVisible = NO;
     _toggleItem.title = @"Show Keyboard";
+    [_candidateMonitor setActive:NO];
     [_kbView resetTransientState];
 
     NSRect cur = _kbPanel.frame;
@@ -534,6 +577,12 @@
     [_kbView setNeedsDisplay:YES];
 }
 
+- (void)toggleCandidateBar:(NSMenuItem *)sender {
+    BOOL next = (sender.state != NSControlStateValueOn);
+    sender.state = next ? NSControlStateValueOn : NSControlStateValueOff;
+    _candidateMonitor.enabled = next;
+}
+
 - (void)openPrivacySettings:(id)sender {
     (void)sender;
     [[NSWorkspace sharedWorkspace] openURL:
@@ -555,6 +604,8 @@ int main(int argc, const char *argv[]) {
                 delegate.snapshotPath = [NSString stringWithUTF8String:argv[++i]];
             } else if ([arg isEqualToString:@"--input-label"] && i + 1 < argc) {
                 delegate.snapshotInputLabel = [NSString stringWithUTF8String:argv[++i]];
+            } else if ([arg isEqualToString:@"--candidates"] && i + 1 < argc) {
+                delegate.snapshotCandidates = [NSString stringWithUTF8String:argv[++i]];
             }
         }
         app.delegate = delegate;
