@@ -306,7 +306,10 @@
 
     [UKKeyInjector shared].onInputSourceChanged = ^(NSString *shortName) {
         UKAppDelegate *strongSelf = weakSelf;
-        if (strongSelf) strongSelf->_kbView.inputSourceLabel = shortName;
+        if (strongSelf) {
+            strongSelf->_kbView.inputSourceLabel = shortName;
+            [strongSelf->_candidateMonitor clearCandidates];
+        }
     };
     _kbView.inputSourceLabel = [UKKeyInjector shared].currentInputSourceShortName;
 }
@@ -437,6 +440,8 @@
         }
     };
     _touchEngine.onTouchOutside = ^(__unused NSPoint screenPt) {
+        UKAppDelegate *s0 = weakSelf;
+        if (s0) [s0->_candidateMonitor notifyPossibleCommitKey];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.18 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
                            UKAppDelegate *strongSelf = weakSelf;

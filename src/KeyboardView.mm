@@ -348,10 +348,15 @@ struct ActiveTouch {
             if ([self effectiveCmd]) fl |= kCGEventFlagMaskCommand;
             [inj sendKeyCode:def.keyCode flags:fl];
             [self markHeldModifiersUsedAndClearSticky];
-            BOOL mayCommit = (def.kind == UKKeyKind::Space ||
-                              def.kind == UKKeyKind::Return ||
-                              def.kind == UKKeyKind::Tab ||
-                              (def.kind == UKKeyKind::Regular && !def.isLetter));
+            BOOL isPagingKey = (def.kind == UKKeyKind::Regular &&
+                                (def.keyCode == kVK_ANSI_Equal || def.keyCode == kVK_ANSI_Minus) &&
+                                !useShift);
+            BOOL hasShortcutMod = ((fl & (kCGEventFlagMaskCommand | kCGEventFlagMaskControl)) != 0);
+            BOOL mayCommit = hasShortcutMod ||
+                             def.kind == UKKeyKind::Space ||
+                             def.kind == UKKeyKind::Return ||
+                             def.kind == UKKeyKind::Tab ||
+                             (def.kind == UKKeyKind::Regular && !def.isLetter && !isPagingKey);
             if (self.onKeyEmitted) self.onKeyEmitted(mayCommit);
             break;
         }

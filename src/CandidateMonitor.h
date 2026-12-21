@@ -16,6 +16,8 @@
 - (void)requestImmediatePoll;
 // Notify that a potentially committing key (Space, Return, Escape, Backspace, or digit) was pressed.
 - (void)notifyPossibleCommitKey;
+// Immediately clear any displayed candidates (e.g. after switching input source).
+- (void)clearCandidates;
 // Commit candidate at 0-based index (AXPress first, then 1..9 key fallback).
 - (void)selectCandidateAtIndex:(NSUInteger)index;
 // Turn candidate page forward (=) or backward (-).

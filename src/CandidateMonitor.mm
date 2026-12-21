@@ -369,7 +369,8 @@ struct ObservedIme {
     std::unordered_map<pid_t, bool> _imePidCache;
     CFAbsoluteTime _imeCacheResetTime;
     AXUIElementRef _observedContainer;
-    uint64_t _eventGeneration;
+    uint64_t _contentGeneration;
+    NSArray<NSString *> *_lastCandidateTexts;
     NSArray<UKCandidateRecord *> *_liveRecords;
 
     // Accessed on main thread
@@ -388,8 +389,9 @@ struct ObservedIme {
         _candidates = @[];
         _selectedIndex = -1;
         _liveRecords = @[];
+        _lastCandidateTexts = @[];
         _observedContainer = NULL;
-        _eventGeneration = 0;
+        _contentGeneration = 0;
         _imeCacheResetTime = CFAbsoluteTimeGetCurrent();
         dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(
             DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0);
@@ -494,31 +496,38 @@ struct ObservedIme {
     dispatch_async(_pollQueue, ^{
         UKCandidateMonitor *strongSelf = weakSelf;
         if (!strongSelf) return;
-        // Wait 95 ms: if SCIM posts fresh candidates (partial commit / associated phrase),
-        // _eventGeneration advances and cancels this clear. Otherwise composition ended.
-        [strongSelf scheduleDebouncedClearAfterDelay:0.095 forGeneration:strongSelf->_eventGeneration];
+        // Wait 140 ms: if the IME posts a *different* candidate list (partial commit,
+        // shorter pinyin after Backspace, or associated phrase), _contentGeneration
+        // advances and cancels this clear. Otherwise composition ended cleanly.
+        [strongSelf scheduleDebouncedClearAfterDelay:0.140 forContentGeneration:strongSelf->_contentGeneration];
     });
 }
 
-- (void)scheduleDebouncedClearAfterDelay:(double)delaySec forGeneration:(uint64_t)gen {
+- (void)clearCandidates {
+    [self clearCandidatesOnMain];
+}
+
+- (void)scheduleDebouncedClearAfterDelay:(double)delaySec forContentGeneration:(uint64_t)gen {
     __weak __typeof__(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delaySec * NSEC_PER_SEC)),
                    _pollQueue, ^{
                        UKCandidateMonitor *strongSelf = weakSelf;
                        if (!strongSelf) return;
-                       if (strongSelf->_eventGeneration != gen) return;
+                       if (strongSelf->_contentGeneration != gen) return;
                        if (strongSelf->_observedContainer) {
                            CFRelease(strongSelf->_observedContainer);
                            strongSelf->_observedContainer = NULL;
                        }
+                       strongSelf->_lastCandidateTexts = @[];
                        [strongSelf publishRecords:@[]];
                    });
 }
 
 - (void)clearCandidatesOnMain {
     dispatch_async(_pollQueue, ^{
-        self->_eventGeneration++;
+        self->_contentGeneration++;
         self->_liveRecords = @[];
+        self->_lastCandidateTexts = @[];
         if (self->_observedContainer) {
             CFRelease(self->_observedContainer);
             self->_observedContainer = NULL;
@@ -691,13 +700,17 @@ struct ObservedIme {
         }
 
         if ([notifName isEqualToString:(NSString *)kAXUIElementDestroyedNotification]) {
-            // SCIM_Extension destroys old AXButton children right before posting AXLayoutChanged
-            // for the next keystroke, AND destroys the candidate AXWindow when committing.
-            // Debounce by 60 ms: if new candidates arrive within 60 ms, _eventGeneration advances
-            // and cancels the clear (zero flicker); if nothing arrives, the bar clears cleanly!
-            uint64_t gen = strongSelf->_eventGeneration;
+            // SCIM_Extension destroys old replaced AXButton children *after* posting
+            // AXLayoutChanged / AXSelectedChildrenChanged for the new candidates.
+            // Ignore destroyed child buttons; only clear if the active candidate list
+            // container itself is destroyed.
+            BOOL containerDestroyed = (strongSelf->_observedContainer != NULL &&
+                                       CFEqual(retainedEl, strongSelf->_observedContainer));
             CFRelease(retainedEl);
-            [strongSelf scheduleDebouncedClearAfterDelay:0.060 forGeneration:gen];
+            if (containerDestroyed) {
+                uint64_t gen = strongSelf->_contentGeneration;
+                [strongSelf scheduleDebouncedClearAfterDelay:0.060 forContentGeneration:gen];
+            }
             return;
         }
 
@@ -720,12 +733,20 @@ struct ObservedIme {
         }
 
         if (recs.count > 0) {
-            strongSelf->_eventGeneration++;
+            NSMutableArray<NSString *> *newTexts = [NSMutableArray arrayWithCapacity:recs.count];
+            for (UKCandidateRecord *rec in recs) {
+                [newTexts addObject:rec.text];
+            }
+            if (![newTexts isEqualToArray:strongSelf->_lastCandidateTexts]) {
+                strongSelf->_contentGeneration++;
+                strongSelf->_lastCandidateTexts = [newTexts copy];
+            }
             if (strongSelf->_observedContainer) CFRelease(strongSelf->_observedContainer);
             strongSelf->_observedContainer = (AXUIElementRef)CFRetain(target);
             [strongSelf publishRecords:recs];
-        } else if (strongSelf->_observedContainer) {
-            [strongSelf scheduleDebouncedClearAfterDelay:0.060 forGeneration:strongSelf->_eventGeneration];
+        } else if (strongSelf->_observedContainer != NULL &&
+                   CFEqual(retainedEl, strongSelf->_observedContainer)) {
+            [strongSelf scheduleDebouncedClearAfterDelay:0.060 forContentGeneration:strongSelf->_contentGeneration];
         }
 
         if (parentEl) CFRelease(parentEl);
@@ -864,7 +885,7 @@ struct ObservedIme {
         UKCandidateMonitor *strongSelf = weakSelf;
         if (!strongSelf) return;
 
-        uint64_t genBefore = strongSelf->_eventGeneration;
+        uint64_t genBefore = strongSelf->_contentGeneration;
         BOOL committedByAX = NO;
         if (index < strongSelf->_liveRecords.count) {
             UKCandidateRecord *rec = strongSelf->_liveRecords[index];
@@ -885,8 +906,10 @@ struct ObservedIme {
             }
         }
 
-        // If committing finishes composition (no new AXLayoutChanged within 95 ms), clear the bar.
-        [strongSelf scheduleDebouncedClearAfterDelay:0.095 forGeneration:genBefore];
+        // If committing finishes composition (no *new* candidate list within 140 ms), clear the bar.
+        // Using _contentGeneration avoids cancelling the clear if SCIM briefly posts
+        // AXSelectedChildrenChanged with the same candidates right before hiding.
+        [strongSelf scheduleDebouncedClearAfterDelay:0.140 forContentGeneration:genBefore];
     });
 }
 
