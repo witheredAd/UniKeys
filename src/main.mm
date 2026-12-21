@@ -100,6 +100,7 @@
     NSMenuItem *_toggleItem;
     NSMenuItem *_autoPopupItem;
     NSMenuItem *_hideWithHardwareKbdItem;
+    NSMenuItem *_globeAsFnItem;
     NSMenuItem *_showPillItem;
     NSMenuItem *_statusInfoItem;
 
@@ -341,6 +342,13 @@
     _hideWithHardwareKbdItem.state = NSControlStateValueOff;
     [menu addItem:_hideWithHardwareKbdItem];
 
+    _globeAsFnItem = [[NSMenuItem alloc] initWithTitle:@"Bottom-Left 🌐 Acts as Fn Key"
+                                                action:@selector(toggleGlobeAsFn:)
+                                         keyEquivalent:@""];
+    _globeAsFnItem.target = self;
+    _globeAsFnItem.state = NSControlStateValueOn;
+    [menu addItem:_globeAsFnItem];
+
     [menu addItem:[NSMenuItem separatorItem]];
 
     _statusInfoItem = [[NSMenuItem alloc] initWithTitle:@"Status: Initializing..." action:nil keyEquivalent:@""];
@@ -517,6 +525,13 @@
     sender.state = next ? NSControlStateValueOn : NSControlStateValueOff;
     _focusMonitor.hideWhenHardwareKeyboardAttached = next;
     [_focusMonitor evaluateNow];
+}
+
+- (void)toggleGlobeAsFn:(NSMenuItem *)sender {
+    BOOL next = (sender.state != NSControlStateValueOn);
+    sender.state = next ? NSControlStateValueOn : NSControlStateValueOff;
+    _kbView.globeActsAsFnKey = next;
+    [_kbView setNeedsDisplay:YES];
 }
 
 - (void)openPrivacySettings:(id)sender {

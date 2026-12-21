@@ -6,6 +6,7 @@
 @interface UKKeyboardView : NSView
 
 @property (nonatomic, copy) NSString *inputSourceLabel;
+@property (nonatomic, assign) BOOL globeActsAsFnKey;
 @property (nonatomic, copy) void (^onDismissRequested)(void);
 
 // Direct 10-finger touch entry point (coordinates in this view's flipped coordinate space)

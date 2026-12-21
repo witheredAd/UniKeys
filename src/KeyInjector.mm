@@ -122,6 +122,15 @@ static CGEventTapLocation TapLocationForFlags(CGEventFlags flags) {
     });
 }
 
+- (void)sendFunctionKeyDown:(BOOL)isDown {
+    dispatch_async(_postQueue, ^{
+        CGEventFlags flags = isDown ? kCGEventFlagMaskSecondaryFn : 0;
+        // Post to kCGHIDEventTap so WindowServer, system Globe actions, and third-party
+        // Fn/Globe listeners (CGEventTap / NSEvent global flagsChanged monitors) all see it.
+        [self postFlagsChangedKey:kVK_Function flags:flags tap:kCGHIDEventTap];
+    });
+}
+
 - (void)sendKeyCode:(uint16_t)keyCode flags:(CGEventFlags)rawFlags {
     dispatch_async(_postQueue, ^{
         CGEventTapLocation tap = TapLocationForFlags(rawFlags);

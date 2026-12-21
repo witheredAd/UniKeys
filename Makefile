@@ -35,7 +35,7 @@ $(APP): $(OBJS) resources/Info.plist resources/AppIcon.icns
 	cp resources/Info.plist $(APP)/Contents/Info.plist
 	cp resources/AppIcon.icns $(APP)/Contents/Resources/AppIcon.icns
 	$(CXX) $(LDFLAGS) $(OBJS) -o $(BIN)
-	codesign -s - --identifier org.unixnu.unikeys --force --deep $(APP)
+	codesign -s - --pagesize 16384 --identifier org.unixnu.unikeys --force --deep $(APP)
 
 run: $(APP)
 	open $(APP)

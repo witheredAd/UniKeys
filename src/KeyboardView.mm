@@ -62,6 +62,9 @@ struct ActiveTouch {
     bool _spaceHeld;
     bool _trackpadMode;
 
+    uint32_t _fnTouchId;
+    bool _fnHeld;
+
     // Deduplicate touchscreen HID vs AppKit synthesized mouse events
     CFAbsoluteTime _lastHidTouchTime;
     int _debugLogCount;
@@ -72,6 +75,7 @@ struct ActiveTouch {
     if (self) {
         _rowDefs = UKBuildIPadPro5RowLayout();
         _inputSourceLabel = [[UKKeyInjector shared] currentInputSourceShortName] ?: @"ABC";
+        _globeActsAsFnKey = YES;
         self.wantsLayer = YES;
         [self rebuildLayout];
         [self startTickTimer];
@@ -124,6 +128,10 @@ struct ActiveTouch {
 }
 
 - (void)resetTransientState {
+    if (_fnHeld) {
+        _fnHeld = false;
+        [[UKKeyInjector shared] sendFunctionKeyDown:NO];
+    }
     _touches.clear();
     _backspaceHeld = false;
     _spaceHeld = false;
@@ -173,6 +181,7 @@ struct ActiveTouch {
     if ([self effectiveCtrl]) f |= kCGEventFlagMaskControl;
     if ([self effectiveOpt]) f |= kCGEventFlagMaskAlternate;
     if ([self effectiveCmd]) f |= kCGEventFlagMaskCommand;
+    if (_fnHeld) f |= kCGEventFlagMaskSecondaryFn;
     return f;
 }
 
@@ -265,7 +274,9 @@ struct ActiveTouch {
             break;
         }
         case UKKeyKind::Globe:
-            [inj switchToNextInputSource];
+            if (!self.globeActsAsFnKey) {
+                [inj switchToNextInputSource];
+            }
             break;
         case UKKeyKind::Dismiss:
             if (self.onDismissRequested) self.onDismissRequested();
@@ -360,6 +371,9 @@ struct ActiveTouch {
                 _spaceHeld = false;
                 _trackpadMode = false;
             }
+            if (_fnHeld && _fnTouchId == kMouseSyntheticContactId) {
+                _fnTouchId = contactId;
+            }
             _touches.erase(mit);
         }
     }
@@ -401,6 +415,14 @@ struct ActiveTouch {
                     _spaceTouchId = contactId;
                 } else if (def.kind == UKKeyKind::ModifierCaps) {
                     _capsLock = !_capsLock;
+                } else if (def.kind == UKKeyKind::Globe && self.globeActsAsFnKey) {
+                    if (!_fnHeld) {
+                        _fnHeld = true;
+                        _fnTouchId = contactId;
+                        [[UKKeyInjector shared] sendFunctionKeyDown:YES];
+                    } else if (_fnTouchId == contactId) {
+                        // Already transferred from synthetic mouse contact; do not emit twice.
+                    }
                 }
             }
         }
@@ -489,6 +511,10 @@ struct ActiveTouch {
             _spaceHeld = false;
             _trackpadMode = false;
         }
+        if (_fnHeld && _fnTouchId == contactId) {
+            _fnHeld = false;
+            [[UKKeyInjector shared] sendFunctionKeyDown:NO];
+        }
 
         if (finished.targetType == TouchTargetType::ToolbarButton &&
             finished.targetIndex >= 0 && finished.targetIndex < (int)_toolbarItems.size()) {
@@ -499,8 +525,9 @@ struct ActiveTouch {
         } else if (finished.targetType == TouchTargetType::Key &&
                    finished.targetIndex >= 0 && finished.targetIndex < (int)_keys.size()) {
             const UKKeyDef &def = _keys[(size_t)finished.targetIndex].def;
-            if (def.kind == UKKeyKind::Backspace || def.kind == UKKeyKind::ModifierCaps) {
-                // Already handled on Began
+            if (def.kind == UKKeyKind::Backspace || def.kind == UKKeyKind::ModifierCaps ||
+                (def.kind == UKKeyKind::Globe && self.globeActsAsFnKey)) {
+                // Already handled on Began / Ended
             } else if (def.kind == UKKeyKind::Space) {
                 if (!finished.trackpadActive) {
                     [self emitKeyAction:def flicked:false];
@@ -733,7 +760,8 @@ struct ActiveTouch {
         (def.kind == UKKeyKind::ModifierCaps && _capsLock) ||
         (def.kind == UKKeyKind::ModifierCtrl && [self effectiveCtrl]) ||
         (def.kind == UKKeyKind::ModifierOpt && [self effectiveOpt]) ||
-        (def.kind == UKKeyKind::ModifierCmd && [self effectiveCmd]);
+        (def.kind == UKKeyKind::ModifierCmd && [self effectiveCmd]) ||
+        (def.kind == UKKeyKind::Globe && _fnHeld);
 
     bool isPressed = (pressed != nullptr);
     bool isFlicked = (pressed != nullptr && pressed->flicked);
@@ -794,13 +822,18 @@ struct ActiveTouch {
     NSDictionary *attrs = @{ NSFontAttributeName: font, NSForegroundColorAttributeName: fg };
     NSSize sz = [mainText sizeWithAttributes:attrs];
 
-    CGFloat textY = r.origin.y + (r.size.height - sz.height) * 0.5 + (def.flickLabel ? 4.5 : 0.0);
+    NSString *secLegend = def.flickLabel;
+    if (!secLegend && def.kind == UKKeyKind::Globe && self.globeActsAsFnKey) {
+        secLegend = @"fn";
+    }
+
+    CGFloat textY = r.origin.y + (r.size.height - sz.height) * 0.5 + (secLegend ? 4.5 : 0.0);
     [mainText drawAtPoint:NSMakePoint(r.origin.x + (r.size.width - sz.width) * 0.5, textY)
            withAttributes:attrs];
 
-    // Secondary Key Flick legend (top-right, subtle gray, turns bright white when flicked)
-    if (def.flickLabel && !(def.shiftLabel && [self effectiveShift])) {
-        NSColor *secColor = isFlicked
+    // Secondary Key Flick / fn legend (top-right, subtle gray, turns bright white when flicked or active)
+    if (secLegend && !(def.shiftLabel && [self effectiveShift])) {
+        NSColor *secColor = (isFlicked || isModActive)
             ? [NSColor whiteColor]
             : (dark ? [NSColor colorWithWhite:0.72 alpha:0.75 * alpha]
                     : [NSColor colorWithWhite:0.42 alpha:0.80 * alpha]);
@@ -808,10 +841,10 @@ struct ActiveTouch {
             NSFontAttributeName: [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium],
             NSForegroundColorAttributeName: secColor,
         };
-        NSSize ssz = [def.flickLabel sizeWithAttributes:secAttrs];
-        [def.flickLabel drawAtPoint:NSMakePoint(r.origin.x + r.size.width - ssz.width - 7.0,
-                                                r.origin.y + 3.0)
-                     withAttributes:secAttrs];
+        NSSize ssz = [secLegend sizeWithAttributes:secAttrs];
+        [secLegend drawAtPoint:NSMakePoint(r.origin.x + r.size.width - ssz.width - 7.0,
+                                           r.origin.y + 3.0)
+                withAttributes:secAttrs];
     }
 }
 
